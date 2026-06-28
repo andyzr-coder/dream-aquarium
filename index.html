@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>🐠 梦幻水族箱 · 生态养鱼</title>
+  <title>🐠 梦幻水族箱 · 3D 生态养鱼</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🐠</text></svg>" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <canvas id="tank"></canvas>
 
   <!-- 顶部信息栏 -->
   <header id="topbar">
@@ -142,9 +142,25 @@
     </div>
   </div>
 
+  <div id="loading">正在加载 3D 水族世界…</div>
+
+  <!-- Three.js 本地化（self-contained，无需联网） -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./vendor/three.module.js",
+      "three/addons/": "./vendor/jsm/"
+    }
+  }
+  </script>
+
+  <!-- 数据与逻辑（经典脚本，先于模块执行，定义全局） -->
   <script src="fishData.js"></script>
   <script src="plantData.js"></script>
   <script src="ecosystem.js"></script>
   <script src="game.js"></script>
+
+  <!-- 3D 渲染层（ES 模块，初始化后派发 r3d-ready 事件） -->
+  <script type="module" src="render3d.js"></script>
 </body>
 </html>

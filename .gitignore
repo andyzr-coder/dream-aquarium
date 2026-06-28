@@ -5,3 +5,10 @@ calculator
 .DS_Store
 Thumbs.db
 node_modules/
+
+# 本地开发/测试工具（不发布）
+package.json
+package-lock.json
+test_3d.mjs
+test_logic.mjs
+preview3d.png

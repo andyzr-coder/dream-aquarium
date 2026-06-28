@@ -129,4 +129,24 @@ const FISH_SPECIES = [
   },
 ];
 
+// 真实成鱼尺寸(cm) 与 3D 材质参数（虹彩/金属感/粗糙度/体高比例）
+// irid: 虹彩强度(鱼鳞结构色)；metal: 金属感；rough: 粗糙度；bellyColor: 腹部颜色(渐变)
+const FISH_3D_SPEC = {
+  guppy:     { lengthCm: 5,  irid: 0.85, metal: 0.15, rough: 0.30, bellyColor: "#eafff8" },
+  neon:      { lengthCm: 4,  irid: 1.00, metal: 0.20, rough: 0.25, bellyColor: "#f2fbff" },
+  goldfish:  { lengthCm: 18, irid: 0.30, metal: 0.25, rough: 0.35, bellyColor: "#ffd9a0" },
+  betta:     { lengthCm: 7,  irid: 0.70, metal: 0.20, rough: 0.35, bellyColor: "#7a1030" },
+  clownfish: { lengthCm: 8,  irid: 0.25, metal: 0.10, rough: 0.45, bellyColor: "#ffd2b0" },
+  angelfish: { lengthCm: 14, irid: 0.40, metal: 0.15, rough: 0.40, bellyColor: "#fbfdff" },
+  discus:    { lengthCm: 18, irid: 0.55, metal: 0.15, rough: 0.40, bellyColor: "#ffd9a8" },
+  parrot:    { lengthCm: 20, irid: 0.30, metal: 0.20, rough: 0.45, bellyColor: "#ff8a8a" },
+  molly:     { lengthCm: 9,  irid: 0.45, metal: 0.30, rough: 0.40, bellyColor: "#2a2a30" },
+  oscar:     { lengthCm: 30, irid: 0.25, metal: 0.15, rough: 0.50, bellyColor: "#5a3a26" },
+  koi:       { lengthCm: 45, irid: 0.30, metal: 0.20, rough: 0.40, bellyColor: "#f7f7f7" },
+  arowana:   { lengthCm: 75, irid: 0.90, metal: 0.55, rough: 0.20, bellyColor: "#e6eef4" },
+};
+for (const sp of FISH_SPECIES) {
+  Object.assign(sp, FISH_3D_SPEC[sp.id] || { lengthCm: 10, irid: 0.4, metal: 0.2, rough: 0.4, bellyColor: sp.bodyColor });
+}
+
 if (typeof module !== "undefined") module.exports = { FISH_SPECIES };

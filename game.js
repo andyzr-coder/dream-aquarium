@@ -1,22 +1,16 @@
-// 梦幻水族箱 - 生态养鱼版 主逻辑
+// 梦幻水族箱 - 生态养鱼版 主逻辑（3D / WebGL 渲染由 render3d.js 负责）
 "use strict";
 
-const canvas = document.getElementById("tank");
-const ctx = canvas.getContext("2d");
-
-let W = 0, H = 0, DPR = 1;
-function resize() {
-  DPR = Math.min(window.devicePixelRatio || 1, 2);
-  W = window.innerWidth;
-  H = window.innerHeight;
-  canvas.width = W * DPR;
-  canvas.height = H * DPR;
-  canvas.style.width = W + "px";
-  canvas.style.height = H + "px";
-  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+// 鱼缸内部边界（厘米，世界坐标 y 向上）。由 render3d.js 的 R3D.tank 同步。
+let TB = { hx: 60, hz: 23, floor: 9, ceil: 49, midY: 29 };
+function syncBounds() {
+  if (window.R3D && R3D.tank) {
+    const t = R3D.tank;
+    TB.hx = t.w / 2; TB.hz = t.d / 2; TB.floor = t.floor; TB.ceil = t.ceil;
+    TB.midY = (t.floor + t.ceil) / 2;
+  }
 }
-window.addEventListener("resize", resize);
-resize();
+let fishIdSeq = 1, plantIdSeq = 1;
 
 // ---------- 配置 ----------
 const THEMES = {
@@ -93,6 +87,10 @@ function saveState() {
 }
 function speciesById(id) { return FISH_SPECIES.find((s) => s.id === id); }
 function plantById(id) { return PLANT_SPECIES.find((s) => s.id === id); }
+function makePlant(speciesId, growth) {
+  const sp = plantById(speciesId); if (!sp) return null;
+  return { id: plantIdSeq++, speciesId, sp, growth: growth != null ? growth : 0.3 };
+}
 
 // ---------- 鱼对象 ----------
 function adultLen(sp) { return 60 * sp.size; }
@@ -109,6 +107,7 @@ function createFish(speciesId, opts = {}) {
   const sp = speciesById(speciesId);
   if (!sp) return null;
   return {
+    id: fishIdSeq++,
     speciesId, sp,
     gender: opts.gender || (Math.random() < 0.5 ? "M" : "F"),
     growth: opts.growth != null ? opts.growth : 0.06,
@@ -117,13 +116,13 @@ function createFish(speciesId, opts = {}) {
     hunger: opts.hunger != null ? opts.hunger : 20,
     breedCD: opts.breedCD != null ? opts.breedCD : 45 + Math.random() * 45,
     dead: false, deadTimer: 0,
-    x: opts.x != null ? opts.x : 100 + Math.random() * (W - 200),
-    y: opts.y != null ? opts.y : 120 + Math.random() * (H - 240),
-    vx: (Math.random() < 0.5 ? -1 : 1) * sp.speed,
-    vy: (Math.random() - 0.5) * 0.4,
-    dir: Math.random() < 0.5 ? -1 : 1,
-    phase: Math.random() * Math.PI * 2,
-    angle: 0, state: "wander", eatFlash: 0,
+    x: opts.x != null ? opts.x : (Math.random() - 0.5) * (TB.hx * 2 - 14),
+    y: opts.y != null ? opts.y : TB.floor + 5 + Math.random() * (TB.ceil - TB.floor - 12),
+    z: opts.z != null ? opts.z : (Math.random() - 0.5) * (TB.hz * 2 - 10),
+    vx: (Math.random() < 0.5 ? -1 : 1) * sp.speed * 6,
+    vy: (Math.random() - 0.5) * 2,
+    vz: (Math.random() - 0.5) * sp.speed * 4,
+    state: "wander",
   };
 }
 function addFishToState(speciesId, opts) {
@@ -135,10 +134,7 @@ function addFishToState(speciesId, opts) {
 // 把存档中的纯数据重建为运行时对象
 function applyRuntime() {
   state.fish = (state.fish || []).map((f) => createFish(f.speciesId, f)).filter(Boolean);
-  state.plants = (state.plants || []).map((p) => {
-    const sp = plantById(p.speciesId); if (!sp) return null;
-    return { speciesId: p.speciesId, sp, growth: p.growth != null ? p.growth : 0.3, x: 0 };
-  }).filter(Boolean);
+  state.plants = (state.plants || []).map((p) => makePlant(p.speciesId, p.growth)).filter(Boolean);
 }
 
 // ---------- 鱼的健康评估（根据水质是否符合习性）----------
@@ -189,16 +185,17 @@ function assessFish(f, dt) {
   f._issues = issues;
 }
 
-// ---------- 鱼的更新（成长 / 行为 / 生死）----------
+// ---------- 鱼的更新（成长 / 行为 / 生死，三维坐标）----------
 function updateFish(f, dt) {
   const sp = f.sp;
 
   if (f.dead) {
-    // 尸体上浮并腐败
+    // 尸体上浮到水面并腐败
     f.deadTimer -= dt;
-    f.vy -= dt * 0.6; f.vx *= 0.96;
-    f.y += f.vy * dt * 60;
-    if (f.y < 70) f.y = 70;
+    f.vy += dt * 8; if (f.vy > 6) f.vy = 6;
+    f.vx *= 0.94; f.vz *= 0.94;
+    f.y += f.vy * dt;
+    if (f.y > TB.ceil - 1.5) { f.y = TB.ceil - 1.5; f.vy = 0; }
     return;
   }
 
@@ -206,69 +203,60 @@ function updateFish(f, dt) {
   f.hunger = Math.min(100, f.hunger + dt * 0.7);
 
   assessFish(f, dt);
-  if (f.health <= 0) { f.dead = true; f.deadTimer = 8; f.vy = -0.4; return; }
+  if (f.health <= 0) { f.dead = true; f.deadTimer = 8; f.vy = 3; return; }
 
-  // 成长：健康且吃饱才长得快
   const fed = f.hunger < 55 ? 1 : 0.25;
   const hp = f.health > 50 ? 1 : 0.4;
   f.growth = Math.min(1, f.growth + (dt / (sp.growTime * GROW_MULT)) * fed * hp);
 
-  // —— 游动 AI ——（沿用经典行为）
-  f.phase += dt * (6 + sp.speed * 2) * (f.health < 35 ? 0.4 : 1);
-  let targetX = null, targetY = null;
+  // —— 三维游动 AI ——
+  let tx = null, ty = null, tz = null, mode = "wander";
 
   if (mouse.active) {
-    const dx = mouse.x - f.x, dy = mouse.y - f.y;
-    const d = Math.hypot(dx, dy);
-    if (d < 70) { f.state = "flee"; f.vx -= (dx / d) * dt * 60; f.vy -= (dy / d) * dt * 60; }
-    else if (d < 230) { f.state = "curious"; targetX = mouse.x; targetY = mouse.y; }
+    const dx = mouse.x - f.x, dy = mouse.y - f.y, dz = (mouse.z || 0) - f.z;
+    const d = Math.max(0.1, Math.hypot(dx, dy, dz));
+    if (d < 14) { mode = "flee"; f.vx -= (dx / d) * dt * 50; f.vy -= (dy / d) * dt * 50; f.vz -= (dz / d) * dt * 50; }
+    else if (d < 48) { mode = "curious"; tx = mouse.x; ty = mouse.y; tz = mouse.z || 0; }
   }
 
-  let nearestFood = null, nfd = 1e9;
+  let nf = null, nd = 1e9;
   for (const food of foods) {
-    const d = Math.hypot(food.x - f.x, food.y - f.y);
-    if (d < nfd) { nfd = d; nearestFood = food; }
+    const d = Math.hypot(food.x - f.x, food.y - f.y, food.z - f.z);
+    if (d < nd) { nd = d; nf = food; }
   }
-  if (nearestFood && nfd < 360 && f.hunger > 8) {
-    f.state = "feed"; targetX = nearestFood.x; targetY = nearestFood.y;
-    if (nfd < fishLen(f) * 0.4) {
-      nearestFood.eaten = true;
-      f.eatFlash = 0.6;
-      f.hunger = Math.max(0, f.hunger - 26);
-    }
+  if (nf && nd < 80 && f.hunger > 8) {
+    mode = "feed"; tx = nf.x; ty = nf.y; tz = nf.z;
+    if (nd < fishLen(f) * 0.55) { nf.eaten = true; f.hunger = Math.max(0, f.hunger - 26); }
   }
 
-  if (targetX !== null) {
-    const dx = targetX - f.x, dy = targetY - f.y;
-    const d = Math.max(1, Math.hypot(dx, dy));
-    const boost = f.state === "feed" ? 90 : 45;
-    f.vx += (dx / d) * dt * boost; f.vy += (dy / d) * dt * boost;
-  } else if (f.state !== "flee") {
-    if (Math.random() < 0.012) f.vy += (Math.random() - 0.5) * 1.2;
-    if (Math.random() < 0.006) f.vx += (Math.random() - 0.5) * 1.5;
+  const base = sp.speed * 8;
+  if (tx !== null) {
+    const dx = tx - f.x, dy = ty - f.y, dz = tz - f.z;
+    const d = Math.max(0.1, Math.hypot(dx, dy, dz));
+    const boost = mode === "feed" ? 36 : 18;
+    f.vx += (dx / d) * dt * boost; f.vy += (dy / d) * dt * boost; f.vz += (dz / d) * dt * boost;
+  } else if (mode !== "flee") {
+    if (Math.random() < 0.02) { f.vx += (Math.random() - 0.5) * base; f.vy += (Math.random() - 0.5) * base * 0.4; f.vz += (Math.random() - 0.5) * base * 0.8; }
     f.state = "wander";
   }
 
   const sickSlow = f.health < 35 ? 0.4 : 1;
-  const maxV = sp.speed * sickSlow * (f.state === "flee" ? 5.5 : f.state === "feed" ? 4.2 : 2.2);
-  const sp2 = Math.hypot(f.vx, f.vy);
-  if (sp2 > maxV) { f.vx = (f.vx / sp2) * maxV; f.vy = (f.vy / sp2) * maxV; }
-  f.vx *= 0.985; f.vy *= 0.96;
-  if (Math.abs(f.vx) < 0.25 && f.state === "wander") f.vx = f.dir * sp.speed * 0.6 * sickSlow;
+  const maxV = base * sickSlow * (mode === "flee" ? 3.2 : mode === "feed" ? 2.4 : 1.3);
+  const v = Math.hypot(f.vx, f.vy, f.vz);
+  if (v > maxV) { const k = maxV / v; f.vx *= k; f.vy *= k; f.vz *= k; }
+  f.vx *= 0.96; f.vy *= 0.93; f.vz *= 0.96;
+  if (v < base * 0.18 && mode === "wander") f.vx += (f.vx >= 0 ? 1 : -1) * base * 0.2 + (Math.random() - 0.5);
 
-  f.x += f.vx * dt * 60; f.y += f.vy * dt * 60;
+  f.x += f.vx * dt; f.y += f.vy * dt; f.z += f.vz * dt;
 
-  const m = fishLen(f) * 0.6;
-  if (f.x < m) { f.x = m; f.vx = Math.abs(f.vx); }
-  if (f.x > W - m) { f.x = W - m; f.vx = -Math.abs(f.vx); }
-  if (f.y < 70) { f.y = 70; f.vy = Math.abs(f.vy) * 0.6; }
-  if (f.y > H - 40) { f.y = H - 40; f.vy = -Math.abs(f.vy) * 0.6; }
+  const mx = TB.hx - 3, mz = TB.hz - 3;
+  if (f.x < -mx) { f.x = -mx; f.vx = Math.abs(f.vx); }
+  if (f.x > mx) { f.x = mx; f.vx = -Math.abs(f.vx); }
+  if (f.z < -mz) { f.z = -mz; f.vz = Math.abs(f.vz); }
+  if (f.z > mz) { f.z = mz; f.vz = -Math.abs(f.vz); }
+  if (f.y < TB.floor + 2) { f.y = TB.floor + 2; f.vy = Math.abs(f.vy) * 0.6; }
+  if (f.y > TB.ceil - 2) { f.y = TB.ceil - 2; f.vy = -Math.abs(f.vy) * 0.6; }
 
-  if (Math.abs(f.vx) > 0.1) f.dir = f.vx > 0 ? 1 : -1;
-  f.angle = Math.atan2(f.vy, Math.abs(f.vx) < 0.1 ? f.dir * 0.5 : f.vx);
-  // 生病时身体倾斜
-  if (f.health < 30) f.angle += Math.sin(f.phase * 0.3) * 0.5;
-  if (f.eatFlash > 0) f.eatFlash -= dt;
   if (f.breedCD > 0) f.breedCD -= dt;
 }
 
@@ -301,7 +289,7 @@ function updateBreeding(dt) {
       const n = sp.brood[0] + Math.floor(Math.random() * (sp.brood[1] - sp.brood[0] + 1));
       const babies = Math.max(1, Math.round(n * BREED_SURVIVE)); // 仔鱼有夭折
       for (let i = 0; i < babies; i++) {
-        addFishToState(id, { growth: 0.05, x: mom.x + (Math.random() - 0.5) * 30, y: mom.y + 10, health: 100, hunger: 30 });
+        addFishToState(id, { growth: 0.05, x: mom.x + (Math.random() - 0.5) * 10, y: mom.y + (Math.random() - 0.5) * 6, z: mom.z + (Math.random() - 0.5) * 10, health: 100, hunger: 30 });
       }
       toast(`🐣 「${sp.name}」繁殖成功，新增 ${babies} 条鱼苗！`);
       updateHUD();
@@ -439,13 +427,18 @@ function hexToRgb(h) {
 function lighten(hex, amt) { const [r, g, b] = hexToRgb(hex); return `rgb(${Math.min(255, r + amt)},${Math.min(255, g + amt)},${Math.min(255, b + amt)})`; }
 function darken(hex, amt) { const [r, g, b] = hexToRgb(hex); return `rgb(${Math.max(0, r - amt)},${Math.max(0, g - amt)},${Math.max(0, b - amt)})`; }
 
-// ---------- 食物（吃不完会腐败污染水体）----------
-function spawnFood(x, y, n = 5) {
+// ---------- 食物（三维，吃不完会腐败污染水体）----------
+function spawnFood(x, y, z, n = 6) {
   const avail = Math.min(n, Math.floor(eco.equip.foodStock));
   if (avail <= 0) { toast("🍤 鱼粮不够了，去商店补货吧～"); return false; }
   eco.equip.foodStock -= avail;
   for (let i = 0; i < avail; i++) {
-    foods.push({ x: x + (Math.random() - 0.5) * 30, y: y + (Math.random() - 0.5) * 10, vy: 0.4 + Math.random() * 0.5, life: 26, settled: 0, eaten: false });
+    foods.push({
+      x: x + (Math.random() - 0.5) * 10,
+      y: (y != null ? y : TB.ceil - 4) + (Math.random() - 0.5) * 3,
+      z: z + (Math.random() - 0.5) * 10,
+      vy: -2 - Math.random() * 2, life: 30, eaten: false,
+    });
   }
   updateHUD();
   return true;
@@ -453,118 +446,22 @@ function spawnFood(x, y, n = 5) {
 function updateFoods(dt) {
   let decayAmmonia = 0;
   for (const f of foods) {
-    f.vy += dt * 0.6; f.vy = Math.min(f.vy, 1.6);
-    f.y += f.vy * dt * 60;
-    f.x += Math.sin(f.y * 0.05) * 0.3;
-    if (f.y > H - 35) { f.y = H - 35; f.settled += dt; }
+    f.vy -= dt * 4; if (f.vy < -12) f.vy = -12;
+    f.y += f.vy * dt;
+    if (f.y < TB.floor + 0.5) { f.y = TB.floor + 0.5; f.vy = 0; }
     f.life -= dt;
     decayAmmonia += 0.0006;            // 残留食物缓慢释放氨
   }
   foods = foods.filter((f) => !f.eaten && f.life > 0);
   return decayAmmonia;
 }
-function drawFoods() {
-  ctx.fillStyle = "#c98a4b";
-  for (const f of foods) { ctx.beginPath(); ctx.arc(f.x, f.y, 3, 0, Math.PI * 2); ctx.fill(); }
-}
 
-// ---------- 气泡 ----------
-function initBubbles() {
-  bubbles = [];
-  for (let i = 0; i < 40; i++) bubbles.push(newBubble(Math.random() * H));
-}
-function newBubble(y) {
-  const bx = bubblerPositions();
-  let x;
-  if (bx.length && Math.random() < 0.7) x = bx[(Math.random() * bx.length) | 0] + (Math.random() - 0.5) * 30;
-  else x = Math.random() * W;
-  return { x, y: y ?? H + 10, r: 1.5 + Math.random() * 4, sp: 0.4 + Math.random() * 1.0, sway: Math.random() * Math.PI * 2 };
-}
-function updateBubbles(dt) {
-  for (let i = 0; i < bubbles.length; i++) {
-    const b = bubbles[i];
-    b.y -= b.sp * dt * 60; b.sway += dt * 2; b.x += Math.sin(b.sway) * 0.3;
-    if (b.y < 60) bubbles[i] = newBubble();
-  }
-}
-function drawBubbles() {
-  ctx.strokeStyle = "rgba(255,255,255,0.35)"; ctx.fillStyle = "rgba(255,255,255,0.08)"; ctx.lineWidth = 1;
-  for (const b of bubbles) { ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
-}
-
-// ---------- 布局 ----------
-function decorLayout() {
-  const items = state.decor || [];
-  const slots = items.length;
-  const usable = W - 160;
-  return items.map((type, i) => ({ type, x: slots <= 1 ? W * 0.7 : 80 + (usable * i) / (slots - 1) }));
-}
-function bubblerPositions() { return decorLayout().filter((d) => d.type === "bubbler").map((d) => d.x); }
+// 气泡 / 装饰 / 布局：3D 场景由 render3d.js 处理，这里保留计数与空操作以兼容旧调用
+function initBubbles() {}
+function layoutPlants() {}
 function bubblerCount() { return (state.decor || []).filter((d) => d === "bubbler").length; }
 
-function layoutPlants() {
-  const n = state.plants.length;
-  const usable = W - 120;
-  state.plants.forEach((p, i) => { p.x = n <= 1 ? W * 0.3 : 60 + (usable * i) / (n - 1); });
-}
-
-// ---------- 背景与装饰 ----------
-let timeT = 0;
-function drawBackground() {
-  const th = THEMES[state.theme] || THEMES.ocean;
-  const g = ctx.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, th.top); g.addColorStop(1, th.bottom);
-  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-
-  ctx.save(); ctx.globalCompositeOperation = "lighter";
-  const lightAmt = 0.4 + eco.equip.lightLevel * 0.6;
-  for (let i = 0; i < 5; i++) {
-    const x = ((i * 0.23 + 0.1) * W + Math.sin(timeT * 0.2 + i) * 30);
-    const w = 60 + i * 20;
-    const rg = ctx.createLinearGradient(x, 0, x + w, H);
-    rg.addColorStop(0, th.ray); rg.addColorStop(1, "rgba(255,255,255,0)");
-    ctx.globalAlpha = lightAmt;
-    ctx.fillStyle = rg;
-    ctx.beginPath();
-    ctx.moveTo(x, 0); ctx.lineTo(x + w, 0); ctx.lineTo(x + w * 2.2, H); ctx.lineTo(x + w * 1.2, H);
-    ctx.closePath(); ctx.fill();
-  }
-  ctx.restore(); ctx.globalAlpha = 1;
-
-  ctx.fillStyle = th.sand;
-  ctx.beginPath(); ctx.moveTo(0, H); ctx.lineTo(0, H - 28);
-  for (let x = 0; x <= W; x += 40) {
-    ctx.quadraticCurveTo(x + 20, H - 28 + Math.sin(x * 0.05) * 8 - 6, x + 40, H - 28 + Math.sin((x + 40) * 0.05) * 8);
-  }
-  ctx.lineTo(W, H); ctx.closePath(); ctx.fill();
-}
-
-function drawDecorations() {
-  for (const d of decorLayout()) {
-    const base = H - 30;
-    if (d.type === "rock") drawRock(d.x, base);
-    else if (d.type === "castle") drawCastle(d.x, base);
-    else if (d.type === "bubbler") drawBubbler(d.x, base);
-  }
-}
-function drawRock(x, base) {
-  ctx.fillStyle = "#5a6068"; ctx.beginPath(); ctx.ellipse(x, base - 6, 46, 30, 0, Math.PI, 0); ctx.fill();
-  ctx.fillStyle = "#6c727a"; ctx.beginPath(); ctx.ellipse(x - 18, base - 4, 22, 18, 0, Math.PI, 0); ctx.fill();
-}
-function drawCastle(x, base) {
-  ctx.fillStyle = "#8a93a8";
-  ctx.fillRect(x - 30, base - 70, 60, 70); ctx.fillRect(x - 40, base - 50, 14, 50); ctx.fillRect(x + 26, base - 50, 14, 50);
-  ctx.fillStyle = "#b14b5e";
-  ctx.beginPath(); ctx.moveTo(x - 42, base - 50); ctx.lineTo(x - 33, base - 70); ctx.lineTo(x - 24, base - 50); ctx.fill();
-  ctx.beginPath(); ctx.moveTo(x + 24, base - 50); ctx.lineTo(x + 33, base - 70); ctx.lineTo(x + 42, base - 50); ctx.fill();
-  ctx.beginPath(); ctx.moveTo(x - 30, base - 70); ctx.lineTo(x, base - 95); ctx.lineTo(x + 30, base - 70); ctx.fill();
-  ctx.fillStyle = "#2a2f3a"; ctx.fillRect(x - 9, base - 34, 18, 34);
-}
-function drawBubbler(x, base) {
-  ctx.fillStyle = "#3a4048"; ctx.beginPath(); ctx.ellipse(x, base - 6, 26, 12, 0, Math.PI, 0); ctx.fill();
-}
-
-// ---------- 活体水草：生长 + 绘制 ----------
+// ---------- 活体水草：生长 ----------
 function updatePlants(dt) {
   let extraAmmonia = 0;
   const remain = [];
@@ -580,56 +477,8 @@ function updatePlants(dt) {
     if (p.growth <= 0.02) { extraAmmonia += 0.05; continue; } // 化水死亡释放养分
     remain.push(p);
   }
-  if (remain.length !== state.plants.length) { state.plants = remain; layoutPlants(); }
+  if (remain.length !== state.plants.length) { state.plants = remain; }
   return extraAmmonia;
-}
-function drawLivePlants() {
-  const base = H - 26;
-  for (const p of state.plants) {
-    const sp = p.sp;
-    const health = Math.min(1, p.growth + 0.2);
-    const col = mixToBrown(sp.color, health);
-    if (sp.style === "stem") drawStemPlant(p.x, base, col, p.growth);
-    else if (sp.style === "moss") drawMoss(p.x, base, col, p.growth);
-    else drawRosette(p.x, base, col, p.growth);
-  }
-}
-function mixToBrown(hex, health) {
-  const [r, g, b] = hexToRgb(hex);
-  const t = 1 - health; const br = [120, 90, 50];
-  return `rgb(${Math.round(r + (br[0] - r) * t)},${Math.round(g + (br[1] - g) * t)},${Math.round(b + (br[2] - b) * t)})`;
-}
-function drawStemPlant(x, base, col, g) {
-  ctx.strokeStyle = col; ctx.lineWidth = 5; ctx.lineCap = "round";
-  const stems = 5;
-  for (let i = 0; i < stems; i++) {
-    const ox = x - 22 + i * 11;
-    const hgt = (70 + (i % 2) * 35) * (0.4 + 0.6 * g);
-    const sway = Math.sin(timeT * 1.2 + i) * 12;
-    ctx.beginPath(); ctx.moveTo(ox, base);
-    ctx.quadraticCurveTo(ox + sway * 0.5, base - hgt * 0.5, ox + sway, base - hgt);
-    ctx.stroke();
-  }
-}
-function drawRosette(x, base, col, g) {
-  ctx.fillStyle = col;
-  const leaves = 7; const len = (55 + 25) * (0.4 + 0.6 * g);
-  for (let i = 0; i < leaves; i++) {
-    const a = (-Math.PI * 0.85) + (i / (leaves - 1)) * Math.PI * 0.7;
-    const sway = Math.sin(timeT * 1.0 + i) * 0.06;
-    ctx.save(); ctx.translate(x, base); ctx.rotate(a + sway);
-    ctx.beginPath(); ctx.ellipse(0, -len * 0.5, 7 * (0.6 + 0.4 * g), len * 0.5, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.restore();
-  }
-}
-function drawMoss(x, base, col, g) {
-  ctx.fillStyle = col;
-  const r = (18 + 14 * g);
-  for (let i = 0; i < 12; i++) {
-    const ox = x - r + (i / 11) * r * 2;
-    const oy = base - ((i * 37) % 7);
-    ctx.beginPath(); ctx.arc(ox, oy - (i % 3) * 4, 5 * (0.6 + 0.5 * g), 0, Math.PI * 2); ctx.fill();
-  }
 }
 
 function tankBioload() {
@@ -645,7 +494,9 @@ function loop(now) {
   let dt = (now - last) / 1000;
   last = now;
   if (dt > 0.05) dt = 0.05;
-  timeT += dt;
+
+  if (!(window.R3D && R3D.ready)) { requestAnimationFrame(loop); return; }
+  if (currentSlot == null) { R3D.frame(dt, eco); requestAnimationFrame(loop); return; }
 
   // 生态更新
   const foodAmm = updateFoods(dt);
@@ -658,80 +509,43 @@ function loop(now) {
     bubblerCount: bubblerCount(),
   });
 
-  updateBubbles(dt);
   for (const f of state.fish) updateFish(f, dt);
   updateBreeding(dt);
 
-  // 绘制
-  drawBackground();
-  drawLivePlants();
-  drawDecorations();
-  drawBubbles();
-
-  const sorted = state.fish.slice().sort((a, b) => fishLen(a) - fishLen(b));
-  for (const f of sorted) drawFish(f);
-
-  drawFoods();
-
-  // 夜间/弱光：压暗画面
-  const dark = (1 - eco.equip.lightLevel) * 0.5;
-  if (dark > 0.02) { ctx.fillStyle = `rgba(2,6,16,${dark})`; ctx.fillRect(0, 0, W, H); }
-
-  if (mouse.active) {
-    ctx.strokeStyle = "rgba(255,255,255,0.15)"; ctx.lineWidth = 1.5;
-    const r = 18 + Math.sin(timeT * 4) * 4;
-    ctx.beginPath(); ctx.arc(mouse.x, mouse.y, r, 0, Math.PI * 2); ctx.stroke();
-  }
+  // 同步并渲染 3D 场景
+  R3D.ensureFish(state.fish);
+  R3D.ensurePlants(state.plants);
+  R3D.syncFoods(foods);
+  R3D.frame(dt, eco);
 
   hudTimer -= dt;
   if (hudTimer <= 0) { hudTimer = 0.4; checkStipend(); updateHUD(); updateDashboard(); }
 
   requestAnimationFrame(loop);
 }
-
-function drawFish(f) {
-  const len = fishLen(f);
-  ctx.save();
-  ctx.translate(f.x, f.y);
-  if (f.dead) {
-    const a = Math.max(0, f.deadTimer / 8);
-    ctx.globalAlpha = 0.3 + 0.5 * a;
-    ctx.rotate(Math.PI);          // 翻肚
-    if (f.dir < 0) ctx.scale(-1, 1);
-    ctx.filter = "grayscale(0.7)";
-    drawFishShape(ctx, f.sp, len, 0, 0);
-    ctx.restore();
-    return;
-  }
-  ctx.rotate(f.angle * 0.35);
-  if (f.dir < 0) ctx.scale(-1, 1);
-  ctx.shadowColor = "rgba(0,0,0,0.25)"; ctx.shadowBlur = 12; ctx.shadowOffsetY = 6;
-  if (f.health < 35) ctx.globalAlpha = 0.7;
-  drawFishShape(ctx, f.sp, len, f.phase, f.eatFlash);
-  ctx.restore();
-
-  // 生病提示与血条
-  if (!f.dead && f.health < 60) {
-    ctx.save();
-    const bw = 30, bx = f.x - bw / 2, by = f.y - len * 0.6 - 12;
-    ctx.fillStyle = "rgba(0,0,0,0.4)"; ctx.fillRect(bx, by, bw, 4);
-    const hp = f.health / 100;
-    ctx.fillStyle = hp > 0.5 ? "#7ee787" : hp > 0.25 ? "#ffcc4d" : "#ff5c5c";
-    ctx.fillRect(bx, by, bw * hp, 4);
-    if (f.health < 35) { ctx.font = "12px sans-serif"; ctx.fillText("💢", f.x + bw / 2, by + 2); }
-    ctx.restore();
-  }
-}
 requestAnimationFrame(loop);
 
-// ---------- 鼠标 / 触摸 ----------
-function pointerPos(e) { const t = e.touches ? e.touches[0] : e; return { x: t.clientX, y: t.clientY }; }
-canvas.addEventListener("mousemove", (e) => { const p = pointerPos(e); mouse.x = p.x; mouse.y = p.y; mouse.active = true; });
-canvas.addEventListener("mouseleave", () => { mouse.active = false; mouse.x = -999; mouse.y = -999; });
-canvas.addEventListener("mousedown", (e) => { const p = pointerPos(e); spawnFood(p.x, p.y); });
-canvas.addEventListener("touchstart", (e) => { const p = pointerPos(e); mouse.x = p.x; mouse.y = p.y; mouse.active = true; spawnFood(p.x, p.y); }, { passive: true });
-canvas.addEventListener("touchmove", (e) => { const p = pointerPos(e); mouse.x = p.x; mouse.y = p.y; mouse.active = true; }, { passive: true });
-canvas.addEventListener("touchend", () => { mouse.active = false; });
+// ---------- 鼠标 / 触摸（在 3D 画布上拾取喂食点）----------
+function attachPointer() {
+  const el = R3D.domElement;
+  if (!el || el._aqWired) return;
+  el._aqWired = true;
+  let down = null, moved = false;
+  el.addEventListener("pointermove", (e) => {
+    const p = R3D.screenToTank(e.clientX, e.clientY);
+    if (p) { mouse.x = p.x; mouse.y = p.y; mouse.z = p.z; mouse.active = true; }
+    if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) moved = true;
+  });
+  el.addEventListener("pointerleave", () => { mouse.active = false; });
+  el.addEventListener("pointerdown", (e) => { down = { x: e.clientX, y: e.clientY }; moved = false; });
+  window.addEventListener("pointerup", (e) => {
+    if (down && !moved && currentSlot != null) {
+      const p = R3D.screenToTank(e.clientX, e.clientY);
+      if (p) spawnFood(p.x, p.y, p.z, 6);
+    }
+    down = null;
+  });
+}
 
 // ---------- HUD ----------
 const elMoney = document.getElementById("money");
@@ -911,16 +725,16 @@ function makePlantPreview(sp) {
 }
 function drawPlantPreview(c, sp) {
   const col = sp.color, x = 190, base = 150;
+  const t = performance.now() * 0.001;
   c.save();
-  // 临时切换 timeT 让其摆动
   if (sp.style === "stem") {
     c.strokeStyle = col; c.lineWidth = 5; c.lineCap = "round";
-    for (let i = 0; i < 5; i++) { const ox = x - 28 + i * 14; const hgt = 90 + (i % 2) * 30; const sway = Math.sin(timeT * 1.2 + i) * 14;
+    for (let i = 0; i < 5; i++) { const ox = x - 28 + i * 14; const hgt = 90 + (i % 2) * 30; const sway = Math.sin(t * 1.2 + i) * 14;
       c.beginPath(); c.moveTo(ox, base); c.quadraticCurveTo(ox + sway * 0.5, base - hgt * 0.5, ox + sway, base - hgt); c.stroke(); }
   } else if (sp.style === "moss") {
     c.fillStyle = col; for (let i = 0; i < 14; i++) { const ox = x - 30 + (i / 13) * 60; const oy = base - ((i * 37) % 8); c.beginPath(); c.arc(ox, oy - (i % 3) * 5, 7, 0, Math.PI * 2); c.fill(); }
   } else {
-    c.fillStyle = col; for (let i = 0; i < 7; i++) { const a = -Math.PI * 0.85 + (i / 6) * Math.PI * 0.7; const sway = Math.sin(timeT + i) * 0.06;
+    c.fillStyle = col; for (let i = 0; i < 7; i++) { const a = -Math.PI * 0.85 + (i / 6) * Math.PI * 0.7; const sway = Math.sin(t + i) * 0.06;
       c.save(); c.translate(x, base); c.rotate(a + sway); c.beginPath(); c.ellipse(0, -45, 9, 45, 0, 0, Math.PI * 2); c.fill(); c.restore(); }
   }
   c.restore();
@@ -939,8 +753,8 @@ function buyPlant(sp) {
   if (state.money < sp.price) return toast("💸 金币不足～");
   if (state.plants.length >= 10) return toast("🌿 水草已种满");
   state.money -= sp.price;
-  state.plants.push({ speciesId: sp.id, sp, growth: 0.3, x: 0 });
-  layoutPlants(); updateHUD(); renderShop(); saveState();
+  const pl = makePlant(sp.id, 0.3); if (pl) state.plants.push(pl);
+  updateHUD(); renderShop(); saveState();
   toast(`🌿 种下了「${sp.name}」，它会帮你净化水质`);
 }
 function buySupply(it) {
@@ -1044,7 +858,7 @@ function renderDecorPanel() {
     const sw = document.createElement("div");
     sw.className = "decor-swatch"; sw.style.background = `linear-gradient(180deg, ${th.top}, ${th.bottom})`;
     chip.appendChild(sw); chip.appendChild(document.createTextNode(th.name));
-    chip.onclick = () => { state.theme = key; renderDecorPanel(); saveState(); toast("🎨 已切换水景：" + th.name); };
+    chip.onclick = () => { state.theme = key; if (window.R3D) R3D.setTheme(key); renderDecorPanel(); saveState(); toast("🎨 已切换水景：" + th.name); };
     themeRow.appendChild(chip);
   }
   decorRow.innerHTML = "";
@@ -1088,7 +902,7 @@ document.querySelectorAll("[data-close]").forEach((b) => {
 });
 
 document.getElementById("btnFeed").onclick = () => {
-  if (spawnFood(W * (0.3 + Math.random() * 0.4), 90, 6)) toast("🍤 撒下了一把鱼食！");
+  if (spawnFood((Math.random() - 0.5) * TB.hx, TB.ceil - 4, (Math.random() - 0.5) * TB.hz, 8)) toast("🍤 撒下了一把鱼食！");
 };
 
 // 水质面板折叠
@@ -1133,7 +947,7 @@ function slotSummary(i) {
 function setupStarter() {
   addFishToState("guppy", { gender: "M", growth: 0.9, hunger: 20, breedCD: 50 });
   addFishToState("guppy", { gender: "F", growth: 0.9, hunger: 20, breedCD: 50 });
-  state.plants.push({ speciesId: "elodea", sp: plantById("elodea"), growth: 0.4, x: 0 });
+  const pl = makePlant("elodea", 0.4); if (pl) state.plants.push(pl);
   state.lastStipend = Date.now();
   state.month = 1;
 }
@@ -1143,6 +957,7 @@ function loadSlot(i) {
   localStorage.setItem("aq3_current", String(i));
   setEcoKey(slotEcoKey(i));
 
+  syncBounds();
   const r = loadStateFromSlot(i);
   state = r.state;
   applyRuntime();
@@ -1150,18 +965,16 @@ function loadSlot(i) {
   recomputePH();
 
   foods = [];
-  initBubbles();
-  layoutPlants();
 
   if (r.fresh) {
     setupStarter();
-    layoutPlants();
     setTimeout(() => toast("👋 欢迎新缸主！开局有一对孔雀鱼和一棵水草。每 4 分钟到账 800 元生活费补贴，破产也不怕，安心慢慢养～"), 600);
   } else if (!state.lastStipend) {
     state.lastStipend = Date.now();
   }
   checkStipend();
 
+  if (window.R3D) { R3D.setTheme(state.theme); R3D.ensureFish(state.fish); R3D.ensurePlants(state.plants); }
   renderShop(); refreshEquip(); updateHUD(); updateDashboard(); saveState();
   closeModal(archiveModal);
 }
@@ -1223,6 +1036,15 @@ function boot() {
   if (cur != null && slotSummary(parseInt(cur))) loadSlot(parseInt(cur));
   else openModal(archiveModal);
 }
-boot();
+function startWhenReady() {
+  syncBounds();
+  attachPointer();
+  boot();
+  const ld = document.getElementById("loading");
+  if (ld) { ld.classList.add("hide"); setTimeout(() => ld.remove(), 900); }
+}
+if (window.R3D && R3D.ready) startWhenReady();
+else window.addEventListener("r3d-ready", startWhenReady, { once: true });
+
 setInterval(saveState, 8000);
 if (new URLSearchParams(location.search).get("wallpaper") === "1") document.body.classList.add("wallpaper");
