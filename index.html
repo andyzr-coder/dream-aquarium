@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>🐠 梦幻水族箱 · 生态养鱼</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <canvas id="tank"></canvas>
+
+  <!-- 顶部信息栏 -->
+  <header id="topbar">
+    <div class="brand">🐠 梦幻水族箱</div>
+    <div class="stats">
+      <div class="stat" title="金币">💰 <span id="money">0</span></div>
+      <div class="stat" title="存活鱼数">🐟 <span id="fishCount">0</span></div>
+      <div class="stat" title="鱼粮库存">🍤 <span id="foodCount">0</span></div>
+      <div class="stat" title="距下月生活费补贴(800元)的倒计时">🎓 <span id="stipend">--:--</span></div>
+    </div>
+    <div class="actions">
+      <button id="btnFeed" class="btn">🍤 喂食</button>
+      <button id="btnShop" class="btn btn-primary">🏪 商店</button>
+      <button id="btnSell" class="btn">💵 卖鱼</button>
+      <button id="btnEquip" class="btn">🔧 设备</button>
+      <button id="btnDecor" class="btn">🪸 装饰</button>
+      <button id="btnWater" class="btn">💧 水质</button>
+      <button id="btnArchive" class="btn" title="切换 / 重开 / 管理存档">📁 存档</button>
+      <button id="btnWallpaper" class="btn" title="进入壁纸模式">🖼️ 壁纸</button>
+    </div>
+  </header>
+
+  <!-- 水质实时面板 -->
+  <aside id="dashboard">
+    <div class="dash-head">💧 水质监测</div>
+    <div id="dashBody"></div>
+  </aside>
+
+  <div id="toast"></div>
+  <button id="btnExitWall" class="exit-wall" title="退出壁纸模式">✕ 退出壁纸</button>
+
+  <!-- 商店 -->
+  <div id="shopModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>🏪 水族商店</h2>
+        <button class="close" data-close>✕</button>
+      </div>
+      <div class="shop-tabs">
+        <button class="shop-tab active" data-tab="fish">🐟 观赏鱼</button>
+        <button class="shop-tab" data-tab="plant">🌿 水草</button>
+        <button class="shop-tab" data-tab="supply">🧪 用品/细菌</button>
+      </div>
+      <p class="modal-sub">买回来的是<b>鱼苗</b>，需调好水质把它养大；成鱼配对后会<b>繁殖鱼苗</b>，养大再卖就是主要收入来源。</p>
+      <div id="shopGrid" class="shop-grid"></div>
+    </div>
+  </div>
+
+  <!-- 卖鱼 -->
+  <div id="sellModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>💵 出售鱼只</h2>
+        <button class="close" data-close>✕</button>
+      </div>
+      <p class="modal-sub">成鱼价值最高、健康度越高卖得越贵。把繁殖出的鱼养大出售来赚钱！</p>
+      <button id="btnSellAdults" class="btn btn-primary" style="margin-bottom:14px">💰 一键卖出所有成鱼</button>
+      <div id="sellList" class="sell-list"></div>
+    </div>
+  </div>
+
+  <!-- 设备控制 -->
+  <div id="equipModal" class="modal hidden">
+    <div class="modal-card narrow">
+      <div class="modal-head">
+        <h2>🔧 设备与维护</h2>
+        <button class="close" data-close>✕</button>
+      </div>
+      <p class="modal-sub">调节这些设备来维持适合鱼儿习性的水质环境。</p>
+
+      <div class="equip-block">
+        <div class="equip-title">🌡️ 加热棒</div>
+        <button id="heaterToggle" class="toggle-btn">加热棒：开</button>
+        <div class="slider-row">
+          <span>目标水温</span>
+          <input type="range" id="heaterTarget" min="16" max="32" step="1" value="25" />
+          <span id="heaterTargetVal">25°C</span>
+        </div>
+      </div>
+
+      <div class="equip-block">
+        <div class="equip-title">💡 灯光（影响水草光合 / 昼夜）</div>
+        <div class="slider-row">
+          <span>光照强度</span>
+          <input type="range" id="lightSlider" min="0" max="100" step="5" value="60" />
+          <span id="lightVal">60%</span>
+        </div>
+      </div>
+
+      <div class="equip-block">
+        <div class="equip-title">💨 CO₂ 系统（促进水草、降低 pH）</div>
+        <button id="co2Toggle" class="toggle-btn">CO₂：关</button>
+      </div>
+
+      <div class="equip-block">
+        <div class="equip-title">⚙️ 过滤系统</div>
+        <div id="filterInfo">当前过滤等级 Lv.1</div>
+        <button id="btnUpgradeFilterEq" class="btn" style="margin-top:8px">升级过滤（💰120）</button>
+      </div>
+
+      <div class="equip-block">
+        <div class="equip-title">🚰 维护</div>
+        <button id="btnWaterChange" class="btn">换水 35%（降污染）</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 装饰 -->
+  <div id="decorModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>🪸 鱼缸装饰</h2>
+        <button class="close" data-close>✕</button>
+      </div>
+      <p class="modal-sub">选择水景主题与硬景观（活体水草请到商店「水草」标签购买）。</p>
+      <h3 class="decor-title">水景主题</h3>
+      <div id="themeRow" class="decor-row"></div>
+      <h3 class="decor-title">布景元素</h3>
+      <div id="decorRow" class="decor-row"></div>
+    </div>
+  </div>
+
+  <!-- 存档选择 / 管理 -->
+  <div id="archiveModal" class="modal hidden">
+    <div class="modal-card narrow">
+      <div class="modal-head">
+        <h2>📁 选择存档</h2>
+        <button id="archiveClose" class="close">✕</button>
+      </div>
+      <p class="modal-sub">你是一名靠生活费养鱼的大学生 🎓。可创建多个独立存档，随时切换、重新开始或删除。</p>
+      <div id="archiveList" class="archive-list"></div>
+    </div>
+  </div>
+
+  <script src="fishData.js"></script>
+  <script src="plantData.js"></script>
+  <script src="ecosystem.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>

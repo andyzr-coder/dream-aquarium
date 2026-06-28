@@ -1,0 +1,7 @@
+# 仅发布养鱼游戏，忽略工作区内其它无关内容
+/calculator/
+calculator
+*.log
+.DS_Store
+Thumbs.db
+node_modules/
